@@ -27,10 +27,15 @@ input:focus{outline:2px solid var(--ac);border-color:transparent}
 .note.bad{background:var(--redbg);color:var(--red)}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px;width:100%;background:var(--ac);color:#fff;cursor:pointer;margin-top:10px}
 button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line);font-weight:500;margin-top:8px}
+.quick{display:flex;gap:8px;margin:0 0 8px}
+.quick button{margin:0;padding:9px;background:transparent;color:var(--tx);border:1px solid var(--line);font-weight:500}
+.quick button[aria-pressed="true"]{background:var(--ac2);color:var(--ac);border-color:var(--ac)}
 .h{display:flex;justify-content:space-between;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);font-size:14px;gap:8px}
 .h:first-of-type{border-top:0}
 .h small{color:var(--mut);display:block;font-size:12px}
-.h button{width:auto;padding:4px 10px;margin:0;font-size:12px;background:transparent;color:var(--red);border:1px solid var(--line);font-weight:500}
+.acts{display:flex;gap:6px;flex-shrink:0}
+.acts button{width:auto;padding:4px 10px;margin:0;font-size:12px;background:transparent;color:var(--ac);border:1px solid var(--line);font-weight:500}
+.acts button.del{color:var(--red)}
 .empty{color:var(--mut);font-size:14px;margin:0}
 </style>
 </head>
@@ -38,17 +43,24 @@ button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line
 <main>
 <h1>Bagi hasil harian</h1>
 
-<section class="card" aria-label="Hitung hari ini">
-<h2>Hari ini</h2>
+<section class="card" aria-label="Catat penghasilan">
+<h2>Catat penghasilan</h2>
+<label for="dt">Tanggal</label>
+<div class="quick">
+<button type="button" id="b0" aria-pressed="true">Hari ini</button>
+<button type="button" id="b1" aria-pressed="false">Kemarin</button>
+</div>
+<input id="dt" type="date">
 <label for="inc">Penghasilan (Rp)</label>
 <input id="inc" type="number" inputmode="numeric" min="0" placeholder="0">
 <label for="fuel">Modal bensin (Rp), isi 0 kalau tidak isi</label>
 <input id="fuel" type="number" inputmode="numeric" min="0" value="0">
 <div class="fixed"><span>Modal kuota (tetap)</span><span>Rp 3.000</span></div>
+<p class="note" id="info"></p>
 <div class="net"><small>Sisa bersih</small><strong id="net">Rp 0</strong></div>
 <p class="note" id="carry" hidden></p>
 <div id="split"></div>
-<button id="save" type="button">Simpan hari ini</button>
+<button id="save" type="button">Simpan untuk tanggal ini</button>
 </section>
 
 <section class="card" aria-label="Total">
@@ -67,64 +79,129 @@ button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line
 var KUOTA=3000;
 var PARTS=[["Sedekah 10%",0.1],["Nabung 10%",0.1],["Makan 10%",0.1],["Simpan / bayar 60%",0.6],["Pegangan 10%",0.1]];
 var KEY="bagi-hasil-driver-v1";
+var BLN=["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+var HARI=["Min","Sen","Sel","Rab","Kam","Jum","Sab"];
 
 function rp(n){return "Rp "+Math.round(n).toLocaleString("id-ID");}
 function rpSigned(n){return (n<0?"-":"")+rp(Math.abs(n));}
+function pad(n){return (n<10?"0":"")+n;}
+function iso(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());}
+function daysAgo(n){var d=new Date();d.setDate(d.getDate()-n);return iso(d);}
+function label(s){
+  var p=s.split("-");
+  var d=new Date(Number(p[0]),Number(p[1])-1,Number(p[2]));
+  return HARI[d.getDay()]+", "+Number(p[2])+" "+BLN[Number(p[1])-1]+" "+p[0];
+}
 
-function settle(entries){
-  var debt=0,out=[];
-  for(var i=0;i<entries.length;i++){
-    var e=entries[i];
-    var net=e.inc-e.fuel-KUOTA;
-    var eff=net-debt;
-    var base,newDebt;
-    if(eff<0){base=0;newDebt=-eff;}else{base=eff;newDebt=0;}
-    out.push({date:e.date,inc:e.inc,fuel:e.fuel,net:net,base:base,debtAfter:newDebt});
-    debt=newDebt;
-  }
-  return {rows:out,debt:debt};
+function toIso(d){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(d))return d;
+  var m=String(d).match(/^(\d{1,2}) (\w{3}) (\d{4})$/);
+  if(m){var i=BLN.indexOf(m[2]);if(i>=0)return m[3]+"-"+pad(i+1)+"-"+pad(Number(m[1]));}
+  return null;
 }
 
 function load(){
-  try{var s=localStorage.getItem(KEY);return s?JSON.parse(s):[];}catch(e){return [];}
+  try{
+    var s=localStorage.getItem(KEY);
+    var list=s?JSON.parse(s):[];
+    var out=[];
+    for(var i=0;i<list.length;i++){
+      var d=toIso(list[i].date);
+      if(d)out.push({date:d,inc:Number(list[i].inc)||0,fuel:Number(list[i].fuel)||0});
+    }
+    return out;
+  }catch(e){return [];}
 }
 function store(list){
   try{localStorage.setItem(KEY,JSON.stringify(list));}catch(e){}
 }
 
+function sorted(list){
+  return list.slice().sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
+}
+
+function settle(list){
+  var debt=0,out=[];
+  var s=sorted(list);
+  for(var i=0;i<s.length;i++){
+    var e=s[i];
+    var net=e.inc-e.fuel-KUOTA;
+    var eff=net-debt;
+    var base,nd;
+    if(eff<0){base=0;nd=-eff;}else{base=eff;nd=0;}
+    out.push({date:e.date,inc:e.inc,fuel:e.fuel,net:net,base:base,debtBefore:debt,debtAfter:nd});
+    debt=nd;
+  }
+  return out;
+}
+
 var entries=load();
+var dtEl=document.getElementById("dt");
+var incEl=document.getElementById("inc");
+var fuelEl=document.getElementById("fuel");
+
+function without(date){
+  var r=[];
+  for(var i=0;i<entries.length;i++){if(entries[i].date!==date)r.push(entries[i]);}
+  return r;
+}
+function exists(date){
+  for(var i=0;i<entries.length;i++){if(entries[i].date===date)return true;}
+  return false;
+}
+
+function syncQuick(){
+  document.getElementById("b0").setAttribute("aria-pressed",dtEl.value===daysAgo(0)?"true":"false");
+  document.getElementById("b1").setAttribute("aria-pressed",dtEl.value===daysAgo(1)?"true":"false");
+}
 
 function preview(){
-  var inc=Number(document.getElementById("inc").value)||0;
-  var fuel=Number(document.getElementById("fuel").value)||0;
-  var prev=settle(entries);
+  var date=dtEl.value;
+  var inc=Number(incEl.value)||0;
+  var fuel=Number(fuelEl.value)||0;
+  var info=document.getElementById("info");
+  if(!date){
+    info.textContent="Pilih tanggal dulu.";
+    info.className="note bad";
+  }else if(exists(date)){
+    info.textContent="Untuk "+label(date)+". Tanggal ini sudah ada datanya, akan ditimpa.";
+    info.className="note";
+  }else{
+    info.textContent="Untuk "+label(date)+".";
+    info.className="note";
+  }
   var net=inc-fuel-KUOTA;
-  var eff=net-prev.debt;
-  var base=eff<0?0:eff;
-  var after=eff<0?-eff:0;
   document.getElementById("net").textContent=rpSigned(net);
+  var base=0,before=0,after=0;
+  if(date){
+    var rows=settle(without(date).concat([{date:date,inc:inc,fuel:fuel}]));
+    for(var i=0;i<rows.length;i++){
+      if(rows[i].date===date){base=rows[i].base;before=rows[i].debtBefore;after=rows[i].debtAfter;}
+    }
+  }
   var c=document.getElementById("carry");
-  if(prev.debt>0||after>0){
+  if(before>0||after>0){
     c.hidden=false;
     c.className="note bad";
     var t=[];
-    if(prev.debt>0)t.push("Minus kemarin "+rp(prev.debt)+" dipotong dulu.");
+    if(before>0)t.push("Minus sebelumnya "+rp(before)+" dipotong dulu.");
     if(after>0)t.push("Masih minus "+rp(after)+", dibawa ke hari berikutnya.");
     c.textContent=t.join(" ");
   }else{c.hidden=true;}
   var h="";
-  for(var i=0;i<PARTS.length;i++){
-    h+='<div class="row"><span>'+PARTS[i][0]+'</span><b>'+rp(base*PARTS[i][1])+'</b></div>';
+  for(var k=0;k<PARTS.length;k++){
+    h+='<div class="row"><span>'+PARTS[k][0]+'</span><b>'+rp(base*PARTS[k][1])+'</b></div>';
   }
   document.getElementById("split").innerHTML=h;
+  syncQuick();
 }
 
 function render(){
-  var s=settle(entries);
+  var rows=settle(entries);
   var tot=0;
-  for(var i=0;i<s.rows.length;i++)tot+=s.rows[i].base;
+  for(var i=0;i<rows.length;i++)tot+=rows[i].base;
   var h="";
-  if(!s.rows.length){h='<p class="empty">Belum ada data.</p>';}
+  if(!rows.length){h='<p class="empty">Belum ada data.</p>';}
   else{
     for(var j=0;j<PARTS.length;j++){
       h+='<div class="row"><span>'+PARTS[j][0]+'</span><b>'+rp(tot*PARTS[j][1])+'</b></div>';
@@ -133,44 +210,64 @@ function render(){
   document.getElementById("totals").innerHTML=h;
 
   var hh="";
-  if(!s.rows.length){hh='<p class="empty">Belum ada riwayat.</p>';}
-  for(var k=s.rows.length-1;k>=0;k--){
-    var r=s.rows[k];
-    hh+='<div class="h"><div><b>'+r.date+'</b><small>Masuk '+rp(r.inc)+' · bensin '+rp(r.fuel)+' · kuota '+rp(KUOTA)+'</small><small>Sisa bersih '+rpSigned(r.net)+(r.debtAfter>0?' · minus dibawa '+rp(r.debtAfter):'')+'</small></div><button type="button" data-i="'+k+'" aria-label="Hapus">Hapus</button></div>';
+  if(!rows.length){hh='<p class="empty">Belum ada riwayat.</p>';}
+  for(var k=rows.length-1;k>=0;k--){
+    var r=rows[k];
+    hh+='<div class="h"><div><b>'+label(r.date)+'</b><small>Masuk '+rp(r.inc)+' · bensin '+rp(r.fuel)+' · kuota '+rp(KUOTA)+'</small><small>Sisa bersih '+rpSigned(r.net)+(r.debtAfter>0?' · minus dibawa '+rp(r.debtAfter):'')+'</small></div><div class="acts"><button type="button" data-edit="'+r.date+'">Edit</button><button type="button" class="del" data-del="'+r.date+'">Hapus</button></div></div>';
   }
   document.getElementById("hist").innerHTML=hh;
-  document.getElementById("clear").hidden=!s.rows.length;
+  document.getElementById("clear").hidden=!rows.length;
   preview();
 }
 
-function today(){
-  var d=new Date();
-  var m=["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
-  return d.getDate()+" "+m[d.getMonth()]+" "+d.getFullYear();
-}
+dtEl.max=daysAgo(0);
+dtEl.value=daysAgo(0);
 
-document.getElementById("inc").addEventListener("input",preview);
-document.getElementById("fuel").addEventListener("input",preview);
+document.getElementById("b0").addEventListener("click",function(){dtEl.value=daysAgo(0);preview();});
+document.getElementById("b1").addEventListener("click",function(){dtEl.value=daysAgo(1);preview();});
+dtEl.addEventListener("input",preview);
+incEl.addEventListener("input",preview);
+fuelEl.addEventListener("input",preview);
 
 document.getElementById("save").addEventListener("click",function(){
-  var inc=Number(document.getElementById("inc").value);
-  var fuel=Number(document.getElementById("fuel").value)||0;
-  if(!inc&&inc!==0||document.getElementById("inc").value===""){
-    document.getElementById("inc").focus();return;
-  }
-  entries.push({date:today(),inc:inc,fuel:fuel});
+  var date=dtEl.value;
+  if(!date){dtEl.focus();return;}
+  if(incEl.value===""){incEl.focus();return;}
+  var inc=Number(incEl.value)||0;
+  var fuel=Number(fuelEl.value)||0;
+  entries=without(date);
+  entries.push({date:date,inc:inc,fuel:fuel});
   store(entries);
-  document.getElementById("inc").value="";
-  document.getElementById("fuel").value="0";
+  incEl.value="";
+  fuelEl.value="0";
+  dtEl.value=daysAgo(0);
   render();
 });
 
 document.getElementById("hist").addEventListener("click",function(ev){
-  var b=ev.target.closest("button[data-i]");
-  if(!b)return;
-  entries.splice(Number(b.getAttribute("data-i")),1);
-  store(entries);
-  render();
+  var e=ev.target.closest("button[data-edit]");
+  var d=ev.target.closest("button[data-del]");
+  if(e){
+    var date=e.getAttribute("data-edit");
+    for(var i=0;i<entries.length;i++){
+      if(entries[i].date===date){
+        dtEl.value=date;
+        incEl.value=entries[i].inc;
+        fuelEl.value=entries[i].fuel;
+      }
+    }
+    preview();
+    window.scrollTo({top:0,behavior:"smooth"});
+    return;
+  }
+  if(d){
+    var dd=d.getAttribute("data-del");
+    if(confirm("Hapus data "+label(dd)+"?")){
+      entries=without(dd);
+      store(entries);
+      render();
+    }
+  }
 });
 
 document.getElementById("clear").addEventListener("click",function(){
