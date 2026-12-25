@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f6f5c">
+<title>Bagi Hasil Harian</title>
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--tx:#1c1f1d;--mut:#6b726e;--line:#e3e6e2;--ac:#1f6f5c;--ac2:#e5f2ee;--red:#b3261e;--redbg:#fbeceb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:480px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:8px 0 16px;font-weight:600}
+h2{font-size:15px;margin:0 0 10px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mut);margin:0 0 4px}
+input{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--tx);margin-bottom:12px}
+input:focus{outline:2px solid var(--ac);border-color:transparent}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+.row:first-of-type{border-top:0}
+.row b{font-weight:600}
+.fixed{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin:-2px 0 12px}
+.net{background:var(--ac2);border-radius:12px;padding:12px 14px;margin:4px 0 8px}
+.net small{display:block;color:var(--mut);font-size:13px}
+.net strong{font-size:26px;font-weight:600;color:var(--ac)}
+.note{font-size:13px;border-radius:10px;padding:8px 10px;margin:0 0 8px;background:#f1f3f0;color:var(--mut)}
+.note.bad{background:var(--redbg);color:var(--red)}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px;width:100%;background:var(--ac);color:#fff;cursor:pointer;margin-top:10px}
+button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line);font-weight:500;margin-top:8px}
+.h{display:flex;justify-content:space-between;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);font-size:14px;gap:8px}
+.h:first-of-type{border-top:0}
+.h small{color:var(--mut);display:block;font-size:12px}
+.h button{width:auto;padding:4px 10px;margin:0;font-size:12px;background:transparent;color:var(--red);border:1px solid var(--line);font-weight:500}
+.empty{color:var(--mut);font-size:14px;margin:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Bagi hasil harian</h1>
+
+<section class="card" aria-label="Hitung hari ini">
+<h2>Hari ini</h2>
+<label for="inc">Penghasilan (Rp)</label>
+<input id="inc" type="number" inputmode="numeric" min="0" placeholder="0">
+<label for="fuel">Modal bensin (Rp), isi 0 kalau tidak isi</label>
+<input id="fuel" type="number" inputmode="numeric" min="0" value="0">
+<div class="fixed"><span>Modal kuota (tetap)</span><span>Rp 3.000</span></div>
+<div class="net"><small>Sisa bersih</small><strong id="net">Rp 0</strong></div>
+<p class="note" id="carry" hidden></p>
+<div id="split"></div>
+<button id="save" type="button">Simpan hari ini</button>
+</section>
+
+<section class="card" aria-label="Total">
+<h2>Total semua yang tersimpan</h2>
+<div id="totals"></div>
+</section>
+
+<section class="card" aria-label="Riwayat">
+<h2>Riwayat</h2>
+<div id="hist"></div>
+<button class="ghost" id="clear" type="button">Hapus semua riwayat</button>
+</section>
+</main>
+
+<script>
+var KUOTA=3000;
+var PARTS=[["Sedekah 10%",0.1],["Nabung 10%",0.1],["Makan 10%",0.1],["Simpan / bayar 60%",0.6],["Pegangan 10%",0.1]];
+var KEY="bagi-hasil-driver-v1";
+
+function rp(n){return "Rp "+Math.round(n).toLocaleString("id-ID");}
+function rpSigned(n){return (n<0?"-":"")+rp(Math.abs(n));}
+
+function settle(entries){
+  var debt=0,out=[];
+  for(var i=0;i<entries.length;i++){
+    var e=entries[i];
+    var net=e.inc-e.fuel-KUOTA;
+    var eff=net-debt;
+    var base,newDebt;
+    if(eff<0){base=0;newDebt=-eff;}else{base=eff;newDebt=0;}
+    out.push({date:e.date,inc:e.inc,fuel:e.fuel,net:net,base:base,debtAfter:newDebt});
+    debt=newDebt;
+  }
+  return {rows:out,debt:debt};
+}
+
+function load(){
+  try{var s=localStorage.getItem(KEY);return s?JSON.parse(s):[];}catch(e){return [];}
+}
+function store(list){
+  try{localStorage.setItem(KEY,JSON.stringify(list));}catch(e){}
+}
+
+var entries=load();
+
+function preview(){
+  var inc=Number(document.getElementById("inc").value)||0;
+  var fuel=Number(document.getElementById("fuel").value)||0;
+  var prev=settle(entries);
+  var net=inc-fuel-KUOTA;
+  var eff=net-prev.debt;
+  var base=eff<0?0:eff;
+  var after=eff<0?-eff:0;
+  document.getElementById("net").textContent=rpSigned(net);
+  var c=document.getElementById("carry");
+  if(prev.debt>0||after>0){
+    c.hidden=false;
+    c.className="note bad";
+    var t=[];
+    if(prev.debt>0)t.push("Minus kemarin "+rp(prev.debt)+" dipotong dulu.");
+    if(after>0)t.push("Masih minus "+rp(after)+", dibawa ke hari berikutnya.");
+    c.textContent=t.join(" ");
+  }else{c.hidden=true;}
+  var h="";
+  for(var i=0;i<PARTS.length;i++){
+    h+='<div class="row"><span>'+PARTS[i][0]+'</span><b>'+rp(base*PARTS[i][1])+'</b></div>';
+  }
+  document.getElementById("split").innerHTML=h;
+}
+
+function render(){
+  var s=settle(entries);
+  var tot=0;
+  for(var i=0;i<s.rows.length;i++)tot+=s.rows[i].base;
+  var h="";
+  if(!s.rows.length){h='<p class="empty">Belum ada data.</p>';}
+  else{
+    for(var j=0;j<PARTS.length;j++){
+      h+='<div class="row"><span>'+PARTS[j][0]+'</span><b>'+rp(tot*PARTS[j][1])+'</b></div>';
+    }
+  }
+  document.getElementById("totals").innerHTML=h;
+
+  var hh="";
+  if(!s.rows.length){hh='<p class="empty">Belum ada riwayat.</p>';}
+  for(var k=s.rows.length-1;k>=0;k--){
+    var r=s.rows[k];
+    hh+='<div class="h"><div><b>'+r.date+'</b><small>Masuk '+rp(r.inc)+' · bensin '+rp(r.fuel)+' · kuota '+rp(KUOTA)+'</small><small>Sisa bersih '+rpSigned(r.net)+(r.debtAfter>0?' · minus dibawa '+rp(r.debtAfter):'')+'</small></div><button type="button" data-i="'+k+'" aria-label="Hapus">Hapus</button></div>';
+  }
+  document.getElementById("hist").innerHTML=hh;
+  document.getElementById("clear").hidden=!s.rows.length;
+  preview();
+}
+
+function today(){
+  var d=new Date();
+  var m=["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+  return d.getDate()+" "+m[d.getMonth()]+" "+d.getFullYear();
+}
+
+document.getElementById("inc").addEventListener("input",preview);
+document.getElementById("fuel").addEventListener("input",preview);
+
+document.getElementById("save").addEventListener("click",function(){
+  var inc=Number(document.getElementById("inc").value);
+  var fuel=Number(document.getElementById("fuel").value)||0;
+  if(!inc&&inc!==0||document.getElementById("inc").value===""){
+    document.getElementById("inc").focus();return;
+  }
+  entries.push({date:today(),inc:inc,fuel:fuel});
+  store(entries);
+  document.getElementById("inc").value="";
+  document.getElementById("fuel").value="0";
+  render();
+});
+
+document.getElementById("hist").addEventListener("click",function(ev){
+  var b=ev.target.closest("button[data-i]");
+  if(!b)return;
+  entries.splice(Number(b.getAttribute("data-i")),1);
+  store(entries);
+  render();
+});
+
+document.getElementById("clear").addEventListener("click",function(){
+  if(confirm("Hapus semua riwayat?")){entries=[];store(entries);render();}
+});
+
+render();
+</script>
+</body>
+</html>
