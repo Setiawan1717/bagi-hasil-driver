@@ -37,6 +37,16 @@ button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line
 .acts button{width:auto;padding:4px 10px;margin:0;font-size:12px;background:transparent;color:var(--ac);border:1px solid var(--line);font-weight:500}
 .acts button.del{color:var(--red)}
 .empty{color:var(--mut);font-size:14px;margin:0}
+.rng{display:flex;gap:6px;margin:0 0 10px}
+.rng button{margin:0;padding:8px 4px;font-size:13px;background:transparent;color:var(--tx);border:1px solid var(--line);font-weight:500}
+.rng button[aria-pressed="true"]{background:var(--ac2);color:var(--ac);border-color:var(--ac)}
+.leg{display:flex;gap:14px;font-size:13px;color:var(--mut);margin:0 0 6px;flex-wrap:wrap}
+.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.stat{background:#f1f3f0;border-radius:10px;padding:10px 12px}
+.stat small{display:block;font-size:12px;color:var(--mut)}
+.stat b{font-size:15px;font-weight:600}
+svg{display:block;width:100%;height:auto}
 </style>
 </head>
 <body>
@@ -66,6 +76,19 @@ button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line
 <section class="card" aria-label="Total">
 <h2>Total semua yang tersimpan</h2>
 <div id="totals"></div>
+</section>
+
+<section class="card" aria-label="Grafik">
+<h2>Grafik naik turun</h2>
+<div class="rng" id="rng">
+<button type="button" data-n="7" aria-pressed="true">7 hari</button>
+<button type="button" data-n="14" aria-pressed="false">14 hari</button>
+<button type="button" data-n="30" aria-pressed="false">30 hari</button>
+<button type="button" data-n="0" aria-pressed="false">Semua</button>
+</div>
+<div class="leg"><span><i style="background:#1D9E75"></i>Penghasilan</span><span><i style="background:#E24B4A"></i>Pengeluaran (bensin + kuota)</span></div>
+<svg id="ch" viewBox="0 0 340 170" role="img" aria-label="Grafik penghasilan dan pengeluaran per hari"></svg>
+<div class="stats" id="stats"></div>
 </section>
 
 <section class="card" aria-label="Riwayat">
@@ -170,10 +193,11 @@ function preview(){
     info.textContent="Untuk "+label(date)+".";
     info.className="note";
   }
-  var net=inc-fuel-KUOTA;
+  var blank=incEl.value==="";
+  var net=blank?0:inc-fuel-KUOTA;
   document.getElementById("net").textContent=rpSigned(net);
   var base=0,before=0,after=0;
-  if(date){
+  if(date&&!blank){
     var rows=settle(without(date).concat([{date:date,inc:inc,fuel:fuel}]));
     for(var i=0;i<rows.length;i++){
       if(rows[i].date===date){base=rows[i].base;before=rows[i].debtBefore;after=rows[i].debtAfter;}
@@ -196,6 +220,76 @@ function preview(){
   syncQuick();
 }
 
+var rangeN=7;
+
+function drawChart(){
+  var map={},first=null,i;
+  for(i=0;i<entries.length;i++){
+    map[entries[i].date]=entries[i];
+    if(first===null||entries[i].date<first)first=entries[i].date;
+  }
+  var today=daysAgo(0),days=[];
+  var count;
+  if(rangeN>0){count=rangeN;}
+  else if(first){
+    var fp=first.split("-"),tp=today.split("-");
+    var a=new Date(Number(fp[0]),Number(fp[1])-1,Number(fp[2]));
+    var b=new Date(Number(tp[0]),Number(tp[1])-1,Number(tp[2]));
+    count=Math.round((b-a)/86400000)+1;
+  }else{count=7;}
+  for(i=count-1;i>=0;i--)days.push(daysAgo(i));
+
+  var ti=0,te=0,worked=0,mx=0,vals=[];
+  for(i=0;i<days.length;i++){
+    var e=map[days[i]];
+    var inc=e?e.inc:0,exp=e?e.fuel+KUOTA:0;
+    if(e){ti+=inc;te+=exp;worked++;}
+    if(inc>mx)mx=inc;
+    if(exp>mx)mx=exp;
+    vals.push({d:days[i],inc:inc,exp:exp,has:!!e});
+  }
+
+  var svg=document.getElementById("ch");
+  if(!worked){
+    svg.innerHTML='<text x="170" y="85" text-anchor="middle" font-size="13" fill="#6b726e">Belum ada data di rentang ini</text>';
+  }else{
+    var W=340,H=170,pl=6,pb=22,pt=16,g=(W-pl*2)/vals.length;
+    var step=Math.max(1,Math.ceil(vals.length/10));
+    var top=Math.ceil(mx/20000)*20000||20000;
+    var s='<line x1="'+pl+'" x2="'+(W-pl)+'" y1="'+(H-pb)+'" y2="'+(H-pb)+'" stroke="#e3e6e2"/>';
+    s+='<text x="'+pl+'" y="10" font-size="10" fill="#6b726e">maks '+rp(top)+'</text>';
+    for(i=0;i<vals.length;i++){
+      var v=vals[i],bw=g*0.36,x0=pl+i*g+g*0.1;
+      var h1=(H-pb-pt)*v.inc/top,h2=(H-pb-pt)*v.exp/top;
+      if(v.has){
+        s+='<rect x="'+x0+'" y="'+(H-pb-h1)+'" width="'+bw+'" height="'+Math.max(h1,1)+'" rx="2" fill="#1D9E75"><title>'+label(v.d)+': masuk '+rp(v.inc)+'</title></rect>';
+        s+='<rect x="'+(x0+bw+1)+'" y="'+(H-pb-h2)+'" width="'+bw+'" height="'+Math.max(h2,1)+'" rx="2" fill="#E24B4A"><title>'+label(v.d)+': keluar '+rp(v.exp)+'</title></rect>';
+      }
+      if(i%step===0||i===vals.length-1){
+        var dd=Number(v.d.split("-")[2]);
+        s+='<text x="'+(x0+bw)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="#6b726e">'+dd+'</text>';
+      }
+    }
+    svg.innerHTML=s;
+  }
+  var st='<div class="stat"><small>Total penghasilan</small><b>'+rp(ti)+'</b></div>';
+  st+='<div class="stat"><small>Total pengeluaran</small><b>'+rp(te)+'</b></div>';
+  st+='<div class="stat"><small>Sisa bersih</small><b>'+rpSigned(ti-te)+'</b></div>';
+  st+='<div class="stat"><small>Rata-rata masuk per hari</small><b>'+rp(worked?ti/worked:0)+'</b></div>';
+  document.getElementById("stats").innerHTML=st;
+  var bs=document.querySelectorAll("#rng button");
+  for(i=0;i<bs.length;i++){
+    bs[i].setAttribute("aria-pressed",Number(bs[i].getAttribute("data-n"))===rangeN?"true":"false");
+  }
+}
+
+document.getElementById("rng").addEventListener("click",function(ev){
+  var b=ev.target.closest("button[data-n]");
+  if(!b)return;
+  rangeN=Number(b.getAttribute("data-n"));
+  drawChart();
+});
+
 function render(){
   var rows=settle(entries);
   var tot=0;
@@ -217,6 +311,7 @@ function render(){
   }
   document.getElementById("hist").innerHTML=hh;
   document.getElementById("clear").hidden=!rows.length;
+  drawChart();
   preview();
 }
 
